@@ -49,6 +49,107 @@ _SCANNER_NAMES = (
     "data, drift, bias, overfit, calibration, "
     "robustness, leakage, slice"
 )
+_LIST_DOMAINS = (
+    "compliance",
+    "data",
+    "inference",
+    "llm",
+    "model",
+    "monitor",
+    "training",
+)
+_DOMAIN_TOKEN_ALIASES = {"monitoring": "monitor"}
+
+
+def _scanner_name_set() -> set[str]:
+    """Return the documented scanner names from ``_SCANNER_NAMES``."""
+    return {
+        part.strip()
+        for part in _SCANNER_NAMES.split(",")
+        if part.strip()
+    }
+
+
+def _parse_scanner_request(scanners: str) -> list[str] | None:
+    """Parse an ``mltk_scan`` scanner selection.
+
+    A blank value and ``all`` mean every scanner. Any other
+    comma-separated token must be a documented name. Matching
+    is case-insensitive, and the returned names are lowercase.
+
+    Args:
+        scanners: Raw ``scanners`` argument from the tool.
+
+    Returns:
+        ``None`` when every scanner is requested, otherwise the
+        validated names in request order with duplicates removed.
+
+    Raises:
+        ValueError: A token is not a documented scanner name.
+            The message lists the names that are.
+    """
+    raw = (scanners or "").strip()
+    if not raw or raw.lower() == "all":
+        return None
+    requested: list[str] = []
+    for part in raw.split(","):
+        name = part.strip().lower()
+        if name and name not in requested:
+            requested.append(name)
+    if not requested:
+        return None
+    known = _scanner_name_set()
+    unknown = [name for name in requested if name not in known]
+    if unknown:
+        listed = ", ".join(repr(name) for name in unknown)
+        supported = ", ".join(sorted(known))
+        raise ValueError(
+            f"Unknown scanner(s): {listed}. Supported: {supported}."
+        )
+    return requested
+
+
+def _finding_scanner_name(finding: Any) -> str:
+    """Return the scanner name stored on one JSON finding.
+
+    Official reports use ``scanner_name``. A finding that omits
+    it may still carry the same value under ``type``.
+
+    Args:
+        finding: One entry from a scan report's ``findings`` list.
+
+    Returns:
+        Lowercased scanner name, or ``""`` when the entry has none.
+    """
+    if not isinstance(finding, dict):
+        return ""
+    named = str(finding.get("scanner_name", "")).strip().lower()
+    if named:
+        return named
+    return str(finding.get("type", "")).strip().lower()
+
+
+def _category_matches_domain(category: str, domain: str) -> bool:
+    """Return True when a discovery category belongs to ``domain``.
+
+    Discovery labels are human text (``Model Quality``,
+    ``LLM Evaluation``, ``Monitoring``). Callers also stub the
+    short token (``model``). The first word is the domain, and
+    ``Monitoring`` maps to ``monitor``.
+
+    Args:
+        category: Category key from ``discover_assertions``.
+        domain: Normalized documented domain token.
+
+    Returns:
+        Whether this category should stay in the listing.
+    """
+    label = category.strip().lower()
+    if label == domain:
+        return True
+    token = label.split()[0] if label else ""
+    token = _DOMAIN_TOKEN_ALIASES.get(token, token)
+    return token == domain
 _IMPORT_LOCAL_EXTENSIONS = {".csv", ".json", ".parquet", ".pq"}
 
 
@@ -421,6 +522,8 @@ def _register_tools(mcp: FastMCP) -> None:  # noqa: C901
             path: Path to Python file, directory, or
                 JSON scan report to load.
             scanners: Comma-separated names or 'all'.
+                An unknown name is an error. A JSON report
+                returns only findings from the named scanners.
         """
         try:
             target = confine_path(path)
@@ -429,21 +532,29 @@ def _register_tools(mcp: FastMCP) -> None:  # noqa: C901
                     f"Path not found: {path}",
                     suggested_action="Provide a valid path.",
                 )
-            enabled = None
-            if scanners.strip().lower() != "all":
-                enabled = [
-                    s.strip() for s in scanners.split(",")
-                    if s.strip()
-                ]
+            enabled = _parse_scanner_request(scanners)
             if target.suffix == ".json":
                 raw = json.loads(
                     target.read_text(encoding="utf-8")
                 )
                 findings = raw.get("findings", [])
+                scanners_run = raw.get("scanners_run", [])
+                if enabled is not None:
+                    wanted = set(enabled)
+                    if isinstance(findings, list):
+                        findings = [
+                            item for item in findings
+                            if _finding_scanner_name(item) in wanted
+                        ]
+                    if isinstance(scanners_run, list):
+                        scanners_run = [
+                            name for name in scanners_run
+                            if str(name).strip().lower() in wanted
+                        ]
                 return _ok(_with_hint("mltk_scan", {
                     "scan_performed": True,
                     "findings": findings,
-                    "scanners_run": raw.get("scanners_run", []),
+                    "scanners_run": scanners_run,
                     "duration_ms": raw.get("duration_ms", 0),
                     "suggested_next_step": (
                         _scan_next_step(findings)
@@ -603,12 +714,20 @@ def _register_tools(mcp: FastMCP) -> None:  # noqa: C901
             from mltk.cli._discovery import (
                 discover_assertions,
             )
-            kw = filter_text.strip()
-            if domain.strip() and not kw:
-                kw = domain.strip()
-            elif domain.strip():
-                kw = f"{kw} {domain.strip()}"
-            entries = discover_assertions(kw)
+            domain_key = domain.strip().lower()
+            if domain_key and domain_key not in _LIST_DOMAINS:
+                supported = ", ".join(_LIST_DOMAINS)
+                raise ValueError(
+                    f"Unknown domain={domain!r}. "
+                    f"Supported: {supported}."
+                )
+            entries = discover_assertions(filter_text.strip())
+            if domain_key:
+                entries = {
+                    cat: items
+                    for cat, items in entries.items()
+                    if _category_matches_domain(cat, domain_key)
+                }
             total = sum(len(v) for v in entries.values())
             assertions: list[dict[str, str]] = []
             domains_found: list[str] = []

@@ -83,9 +83,13 @@ class ScanConfig:
             ``{scanner_name: {param: value}}``.
         enabled_scanners: If set, ONLY these scanners run.
             Mutually exclusive with ``disabled_scanners``.
+            A name that no scanner declares raises
+            ``ValueError`` from the engine. An empty list
+            runs no scanners.
         disabled_scanners: If set, these scanners are
             skipped.  Mutually exclusive with
-            ``enabled_scanners``.
+            ``enabled_scanners``. An unknown name raises
+            ``ValueError`` from the engine.
     """
 
     max_scan_rows: int = 10_000

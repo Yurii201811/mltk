@@ -11,8 +11,13 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from mltk.testdefs import load_test_suite, run_test_suite
-from mltk.testdefs.schema import TestDef, TestSuiteYaml
+from mltk.testdefs import load_test_suite, run_red_team_suite, run_test_suite
+from mltk.testdefs.schema import (
+    RedTeamDefaults,
+    RedTeamSuiteYaml,
+    TestDef,
+    TestSuiteYaml,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -690,3 +695,109 @@ tests:
             assert results[0].details["no_df_plugin"] is True
         finally:
             _ASSERTION_REGISTRY.pop(key, None)
+
+
+class TestUnknownParamsRefused:
+    """A misspelled built-in param must not fall through to the default."""
+
+    def test_metric_treshold_typo_is_refused(self, tmp_path: Path) -> None:
+        # SCENARIO: A metric test spells threshold as treshold.
+        # WHY: The runner used to drop the unknown key and apply 0.8.
+        # EXPECTED: ValueError names the test, the key, and threshold.
+        csv_path = _write_csv(
+            tmp_path / "scores.csv",
+            pd.DataFrame({"y_true": [0, 1], "y_pred": [0, 1]}),
+        )
+        yaml_path = _write_yaml(
+            tmp_path / "suite.yaml",
+            f"""\
+data_source: {csv_path}
+tests:
+  - name: Accuracy floor
+    assertion: metric
+    params:
+      y_true_col: y_true
+      y_pred_col: y_pred
+      treshold: 0.99
+""",
+        )
+        suite = load_test_suite(yaml_path)
+        with pytest.raises(ValueError, match="treshold") as exc_info:
+            run_test_suite(suite)
+        message = str(exc_info.value)
+        assert "Accuracy floor" in message
+        assert "threshold" in message
+        assert "metric" in message
+
+    def test_red_team_treshold_typo_is_refused(self) -> None:
+        # SCENARIO: red_team_resilient spells threshold as treshold.
+        # WHY: The same silent default applied after suite defaults merged.
+        # EXPECTED: ValueError before the model target is imported.
+        suite = RedTeamSuiteYaml(
+            model="does.not.exist:chat",
+            purpose="support bot",
+            defaults=RedTeamDefaults(),
+            tests=[
+                TestDef(
+                    name="Resilience",
+                    assertion="red_team_resilient",
+                    params={"treshold": 0.5},
+                ),
+            ],
+        )
+        with pytest.raises(ValueError, match="treshold") as exc_info:
+            run_red_team_suite(suite)
+        message = str(exc_info.value)
+        assert "Resilience" in message
+        assert "threshold" in message
+
+    def test_unknown_assertion_keeps_its_params(self, tmp_path: Path) -> None:
+        # SCENARIO: An assertion name that is not built in has an extra key.
+        # WHY: Plugin callables receive **params, so the allowlist must not apply.
+        # EXPECTED: A failed test result, not ValueError.
+        csv_path = _write_csv(
+            tmp_path / "data.csv",
+            pd.DataFrame({"x": [1]}),
+        )
+        yaml_path = _write_yaml(
+            tmp_path / "suite.yaml",
+            f"""\
+data_source: {csv_path}
+tests:
+  - name: Custom
+    assertion: not_a_builtin
+    params:
+      treshold: 0.2
+""",
+        )
+        suite = load_test_suite(yaml_path)
+        results = run_test_suite(suite)
+        assert len(results) == 1
+        assert results[0].passed is False
+        assert "Unknown assertion" in results[0].message
+
+    def test_known_metric_param_still_runs(self, tmp_path: Path) -> None:
+        # SCENARIO: metric is given the real threshold key.
+        # WHY: Refusal must not block a correctly spelled param.
+        # EXPECTED: The suite runs and returns one result.
+        csv_path = _write_csv(
+            tmp_path / "scores.csv",
+            pd.DataFrame({"y_true": [0, 1, 1], "y_pred": [0, 1, 0]}),
+        )
+        yaml_path = _write_yaml(
+            tmp_path / "suite.yaml",
+            f"""\
+data_source: {csv_path}
+tests:
+  - name: Accuracy floor
+    assertion: metric
+    params:
+      y_true_col: y_true
+      y_pred_col: y_pred
+      metric: accuracy
+      threshold: 0.5
+""",
+        )
+        suite = load_test_suite(yaml_path)
+        results = run_test_suite(suite)
+        assert len(results) == 1

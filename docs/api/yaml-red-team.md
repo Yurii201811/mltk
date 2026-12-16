@@ -397,6 +397,11 @@ tests:
 | `assertion` | `string` | yes | Assertion key (see table below) |
 | `params` | `object` | no | Per-test overrides — merged with `defaults` |
 
+A key that assertion does not read raises `ValueError` before the suite
+runs. The documented override keys `threshold`, `categories`, `mutations`,
+`category_thresholds`, `custom_attacks`, and `on_error` are accepted, plus
+each assertion's own keys (`techniques`, `messages`, `min_categories`).
+
 ---
 
 ## Available Assertions

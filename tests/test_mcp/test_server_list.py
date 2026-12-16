@@ -190,3 +190,77 @@ class TestMltkList:
         ):
             result = call_tool("mltk_list")
         assert_error(result)
+
+    def test_domain_filters_category_not_keyword(self) -> None:
+        # SCENARIO: domain=model while a data doc also contains "model".
+        # WHY: domain used to be concatenated into the keyword search.
+        # EXPECTED: Model Quality stays, Data Quality goes, discover
+        # gets the text filter only.
+        catalog = {
+            "Model Quality": [
+                {"name": "assert_metric", "doc": "Validate model metric"},
+            ],
+            "Data Quality": [
+                {"name": "assert_no_drift", "doc": "model input drift"},
+            ],
+            "Monitoring": [
+                {"name": "assert_sla", "doc": "Latency budget"},
+            ],
+        }
+        with patch(_PATCH_TARGET, return_value=catalog) as discover:
+            result = call_tool(
+                "mltk_list", filter_text="drift", domain="model",
+            )
+        assert_ok(result)
+        discover.assert_called_once_with("drift")
+        assert [a["name"] for a in result["assertions"]] == [
+            "assert_metric",
+        ]
+
+    def test_unknown_domain_is_refused(self) -> None:
+        # SCENARIO: domain is not one of the documented seven.
+        # WHY: An unknown domain used to become a keyword and return ok.
+        # EXPECTED: status=error listing monitor, and discover is not called.
+        with patch(_PATCH_TARGET) as discover:
+            result = call_tool("mltk_list", domain="not-a-domain")
+        assert_error(result)
+        assert "not-a-domain" in result["error"]
+        assert "monitor" in result["error"]
+        discover.assert_not_called()
+
+    def test_monitoring_label_matches_monitor_domain(self) -> None:
+        # SCENARIO: Real discovery label "Monitoring" with domain=monitor.
+        # WHY: The short token and the human label must name the same domain.
+        # EXPECTED: Only the monitoring assertion is returned.
+        catalog = {
+            "Monitoring": [
+                {"name": "assert_sla", "doc": "Latency budget"},
+            ],
+            "Data Quality": [
+                {"name": "assert_no_nulls", "doc": "Nulls"},
+            ],
+        }
+        with patch(_PATCH_TARGET, return_value=catalog) as discover:
+            result = call_tool("mltk_list", domain="monitor")
+        assert_ok(result)
+        discover.assert_called_once_with("")
+        assert [a["name"] for a in result["assertions"]] == ["assert_sla"]
+
+    def test_llm_evaluation_label_matches_llm_domain(self) -> None:
+        # SCENARIO: Real discovery label "LLM Evaluation" with domain=llm.
+        # WHY: The first word of the label is the documented domain token.
+        # EXPECTED: Only the LLM assertion is returned.
+        catalog = {
+            "LLM Evaluation": [
+                {"name": "assert_faithfulness", "doc": "RAG"},
+            ],
+            "Model Quality": [
+                {"name": "assert_metric", "doc": "metric"},
+            ],
+        }
+        with patch(_PATCH_TARGET, return_value=catalog):
+            result = call_tool("mltk_list", domain="LLM")
+        assert_ok(result)
+        assert [a["name"] for a in result["assertions"]] == [
+            "assert_faithfulness",
+        ]

@@ -256,8 +256,8 @@ report = scan(model.predict, X, y, config=config)
 | `critical_drop` | `float` | `0.20` | Absolute performance drop that triggers CRITICAL |
 | `warning_drop` | `float` | `0.10` | Absolute performance drop that triggers WARNING |
 | `scanner_config` | `dict` | `{}` | Per-scanner parameter overrides |
-| `enabled_scanners` | `list[str]` | `None` | If set, ONLY these scanners run |
-| `disabled_scanners` | `list[str]` | `None` | If set, these scanners are skipped |
+| `enabled_scanners` | `list[str]` | `None` | If set, ONLY these scanners run. An unknown name raises `ValueError`. An empty list runs none |
+| `disabled_scanners` | `list[str]` | `None` | If set, these scanners are skipped. An unknown name raises `ValueError` |
 
 ---
 

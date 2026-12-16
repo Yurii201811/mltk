@@ -76,7 +76,7 @@ data_source: env:TRAINING_DATA_PATH
 |-------|------|----------|-------------|
 | `name` | `string` | yes | Human-readable test name |
 | `assert` | `string` | yes | Assertion to run (see supported list) |
-| *(varies)* | | | Additional params specific to the assertion |
+| *(varies)* | | | Additional params specific to the assertion. A built-in assertion raises `ValueError` when `params` contains a key it does not read. That error is not stored as a test result. A plugin assertion still receives every key |
 
 ---
 

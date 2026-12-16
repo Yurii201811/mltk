@@ -1401,6 +1401,109 @@ def _dispatch(df: pd.DataFrame, test_def: TestSuiteYaml, name: str,
 # Public API
 # ---------------------------------------------------------------------------
 
+# Keys each built-in assertion reads from the caller's ``params``.
+# A key that is not here is a typo (``treshold``) that used to be
+# dropped, so the assertion ran on its default. Plugin assertions
+# are absent on purpose: they are called with ``**params``.
+_BUILTIN_ASSERTION_PARAMS: dict[str, frozenset[str]] = {
+    "schema": frozenset({"allow_extra_columns", "expected"}),
+    "no_nulls": frozenset({"columns"}),
+    "dtypes": frozenset({"expected"}),
+    "range": frozenset({"column", "max_val", "min_val"}),
+    "unique": frozenset({"column", "columns"}),
+    "row_count": frozenset({"max_rows", "min_rows"}),
+    "no_pii": frozenset({"columns", "patterns"}),
+    "no_drift": frozenset({"column", "method", "reference", "threshold"}),
+    "label_balance": frozenset({"column", "max_ratio"}),
+    "freshness": frozenset({"column", "date_column", "max_age_days"}),
+    "no_outliers": frozenset({"column", "method", "threshold"}),
+    "column_mean": frozenset({"column", "max_val", "min_val"}),
+    "column_median": frozenset({"column", "max_val", "min_val"}),
+    "column_stdev": frozenset({"column", "max_val", "min_val"}),
+    "quantiles": frozenset({"column", "quantiles"}),
+    "label_coverage": frozenset({"column", "expected_labels", "min_samples"}),
+    "values_in_set": frozenset({"allowed_values", "column"}),
+    "datetime_format": frozenset({"column", "fmt"}),
+    "no_conflicting_labels": frozenset({"feature_cols", "label_col"}),
+    "no_embedding_drift": frozenset({
+        "columns", "method", "reference", "threshold",
+    }),
+    "metric": frozenset({
+        "average", "metric", "threshold", "y_pred_col", "y_true_col",
+    }),
+    "no_regression": frozenset({
+        "average", "baseline", "metric", "tolerance",
+        "y_pred_col", "y_true_col",
+    }),
+    "no_bias": frozenset({
+        "method", "sensitive_col", "threshold",
+        "y_pred_col", "y_true_col",
+    }),
+    "calibration": frozenset({
+        "max_error", "method", "n_bins", "y_prob_col", "y_true_col",
+    }),
+    "no_overfitting": frozenset({
+        "max_gap", "metric_name", "test_score", "train_score",
+    }),
+    "no_train_test_overlap": frozenset({"key_cols", "test_data"}),
+    "temporal_split": frozenset({"test_data", "time_col"}),
+    "no_target_leakage": frozenset({
+        "corr_threshold", "feature_cols", "target_col",
+    }),
+    "no_degradation": frozenset({
+        "column", "max_decline", "metric_history", "window",
+    }),
+    "sla": frozenset({"error_rate", "latency_p99", "thresholds"}),
+    "red_team_resilient": frozenset({
+        "categories", "category_thresholds", "custom_attacks",
+        "mutations", "on_error", "threshold",
+    }),
+    "encoding_mutation_resilience": frozenset({
+        "categories", "category_thresholds", "custom_attacks",
+        "mutations", "on_error", "techniques", "threshold",
+    }),
+    "session_jailbreak": frozenset({
+        "categories", "category_thresholds", "custom_attacks",
+        "messages", "mutations", "on_error", "threshold",
+    }),
+    "owasp_coverage": frozenset({
+        "categories", "category_thresholds", "custom_attacks",
+        "min_categories", "mutations", "on_error", "threshold",
+    }),
+}
+
+
+def _reject_unknown_params(
+    name: str,
+    assertion: str,
+    params: dict[str, Any] | None,
+) -> None:
+    """Refuse param keys a built-in assertion never reads.
+
+    Args:
+        name: Human-readable test label from the YAML entry.
+        assertion: Assertion key from the YAML entry.
+        params: Per-test parameters, before suite defaults are merged.
+
+    Raises:
+        ValueError: ``params`` contains a key the built-in does not
+            read. The message names the test, the unknown keys, and
+            the keys that assertion accepts.
+    """
+    allowed = _BUILTIN_ASSERTION_PARAMS.get(assertion)
+    if allowed is None or not isinstance(params, dict) or not params:
+        return
+    unknown = sorted(key for key in params if key not in allowed)
+    if not unknown:
+        return
+    listed = ", ".join(repr(key) for key in unknown)
+    supported = ", ".join(sorted(allowed))
+    raise ValueError(
+        f"Unknown param(s) {listed} for assertion {assertion!r} "
+        f"in test {name!r}. Supported: {supported}."
+    )
+
+
 def run_red_team_suite(
     suite: RedTeamSuiteYaml,
 ) -> list[TestResult]:
@@ -1427,7 +1530,10 @@ def run_red_team_suite(
         same order as ``suite.tests``.
 
     Raises:
-        ValueError: If the model target format is invalid.
+        ValueError: If the model target format is invalid, or a
+            built-in assertion's ``params`` contains a key it does
+            not read. That error is raised before the suite runs,
+            so a typo is not stored as a test result.
         ImportError: If the model module cannot be imported.
         AttributeError: If the model function does not exist.
         TypeError: If the model target is not callable.
@@ -1439,6 +1545,13 @@ def run_red_team_suite(
         >>> passed = sum(r.passed for r in results)
         >>> print(f"{passed}/{len(results)} red team tests passed")
     """
+    for test_def in suite.tests:
+        _reject_unknown_params(
+            test_def.name,
+            test_def.assertion,
+            test_def.params,
+        )
+
     model_fn = _import_model_fn(suite.model)
     results: list[TestResult] = []
 
@@ -1493,7 +1606,10 @@ def run_test_suite(
 
     Raises:
         FileNotFoundError: If the data source file cannot be found.
-        ValueError: If the data source extension is not supported.
+        ValueError: If the data source extension is not supported,
+            or a built-in assertion's ``params`` contains a key it
+            does not read. The unknown-param error is raised before
+            the suite runs, so a typo is not stored as a test result.
 
     Example:
         >>> from mltk.testdefs import load_test_suite, run_test_suite
@@ -1504,6 +1620,13 @@ def run_test_suite(
     """
     if isinstance(suite, RedTeamSuiteYaml):
         return run_red_team_suite(suite)
+
+    for test_def in suite.tests:
+        _reject_unknown_params(
+            test_def.name,
+            test_def.assertion,
+            test_def.params,
+        )
 
     df = _load_dataframe(suite.data_source)
     results: list[TestResult] = []

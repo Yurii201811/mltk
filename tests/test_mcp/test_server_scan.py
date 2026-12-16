@@ -241,3 +241,75 @@ class TestMltkScan:
 
         assert_ok(result)
         assert result["file_count"] == 50
+
+    def test_unknown_scanner_on_listing_is_refused(self, tmp_path):
+        # SCENARIO: scanners names a scanner that does not exist, on a .py file.
+        # WHY: The listing used to echo the typo as enabled.
+        # EXPECTED: status=error, and the message lists a real name.
+        py_file = tmp_path / "app.py"
+        py_file.write_text("pass\n")
+        with _patch_scan():
+            result = call_tool(
+                "mltk_scan",
+                path=str(py_file),
+                scanners="not-a-scanner",
+            )
+        assert_error(result)
+        assert "not-a-scanner" in result["error"]
+        assert "drift" in result["error"]
+
+    def test_unknown_scanner_on_json_report_is_refused(self, tmp_path):
+        # SCENARIO: The same unknown name is passed with a JSON report.
+        # WHY: The JSON branch used to ignore the scanners argument.
+        # EXPECTED: status=error listing a real scanner name.
+        report = tmp_path / "report.json"
+        report.write_text(json.dumps({
+            "findings": [{"scanner_name": "drift"}],
+            "scanners_run": ["drift"],
+        }))
+        with _patch_scan():
+            result = call_tool(
+                "mltk_scan",
+                path=str(report),
+                scanners="not-a-scanner",
+            )
+        assert_error(result)
+        assert "not-a-scanner" in result["error"]
+        assert "bias" in result["error"]
+
+    def test_json_report_filters_findings_by_scanner(self, tmp_path):
+        # SCENARIO: A report has drift and bias findings, scanners=drift.
+        # WHY: A requested subset must not return the scanners the caller excluded.
+        # EXPECTED: Only the drift finding and scanners_run entry remain.
+        report = tmp_path / "report.json"
+        report.write_text(json.dumps({
+            "findings": [
+                {"scanner_name": "drift", "type": "drift"},
+                {"scanner_name": "bias", "type": "bias"},
+            ],
+            "scanners_run": ["drift", "bias"],
+            "duration_ms": 7,
+        }))
+        with _patch_scan():
+            result = call_tool(
+                "mltk_scan",
+                path=str(report),
+                scanners="drift",
+            )
+        assert_ok(result)
+        assert result["scanners_run"] == ["drift"]
+        assert len(result["findings"]) == 1
+        assert result["findings"][0]["scanner_name"] == "drift"
+
+    def test_blank_scanners_means_all(self, tmp_path):
+        # SCENARIO: scanners is whitespace.
+        # WHY: A blank value is the documented default, not an unknown name.
+        # EXPECTED: enabled is the string "all".
+        py_file = tmp_path / "blank.py"
+        py_file.write_text("pass\n")
+        with _patch_scan():
+            result = call_tool(
+                "mltk_scan", path=str(py_file), scanners="  ",
+            )
+        assert_ok(result)
+        assert result["enabled"] == "all"

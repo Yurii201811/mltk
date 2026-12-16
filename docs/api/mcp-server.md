@@ -217,7 +217,7 @@ string, integer or boolean; none takes a callable.
 |------|--------------|
 | [`mltk_scan`](#mltk_scan) | Load a scan report JSON, or list Python files |
 | [`mltk_test`](#mltk_test) | Run a `.py` file with pytest, or parse a YAML suite |
-| [`mltk_list`](#mltk_list) | List assertions, filtered by keyword |
+| [`mltk_list`](#mltk_list) | List assertions, filtered by keyword and domain |
 | [`mltk_eval`](#mltk_eval) | Run a solver/scorer evaluation on a CSV or JSON dataset |
 | [`mltk_dataset`](#mltk_dataset) | Show a registered dataset's card and quality numbers |
 | [`mltk_report`](#mltk_report) | Format results as a Markdown report |
@@ -238,12 +238,15 @@ Return findings from a scan report, or list Python files.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `path` | `string` | *(required)* | A scan report `.json`, a Python file, or a directory |
-| `scanners` | `string` | `"all"` | Comma-separated scanner names. Not applied to a report; for a Python path it is echoed back as `enabled` |
+| `scanners` | `string` | `"all"` | Comma-separated scanner names, or `all`. An unknown name is an error. A JSON report keeps findings for those scanners. A Python path echoes the validated names as `enabled` |
 
 - **A `.json` path** is read as a report written by
   `mltk scan-model --export-json report.json`. The response has
   `scan_performed: true`, the report's `findings`, `scanners_run` and
-  `duration_ms`. `suggested_next_step` depends on the worst severity:
+  `duration_ms`. When `scanners` is not `all`, findings are kept when
+  `scanner_name` is one of the requested names. A finding with no
+  `scanner_name` is matched on `type` instead. `scanners_run` is filtered
+  the same way. `suggested_next_step` depends on the worst severity:
   critical findings point to `mltk_suggest` → `mltk_experiment` →
   `mltk_create_pr`, warnings to `mltk_suggest` → `mltk_create_issue`, and
   anything else to `mltk_report`.
@@ -298,12 +301,13 @@ List the assertions mltk can import, with the first line of each docstring.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `filter_text` | `string` | `""` | Case-insensitive substring matched against the assertion name, module path and docstring |
-| `domain` | `string` | `""` | Matched the same way as `filter_text` |
+| `domain` | `string` | `""` | One of `data`, `model`, `llm`, `training`, `monitor`, `inference`, `compliance` |
 
-When both are set, they are joined with a space and matched as one
-substring, so `filter_text="drift", domain="data"` looks for `"drift data"`
-and usually finds nothing. Set one of them. `domain` is not checked
-against a list of domains; it is only text to match.
+`filter_text` is the only keyword passed to discovery. `domain` then keeps
+categories whose label is that domain: the short token (`model`), the first
+word of the label (`LLM Evaluation`), or `Monitoring` for `monitor`. An
+unknown domain is an error that lists those seven names. A blank domain
+does not filter. The response `domain` field stays the category label.
 
 The response has `total`, `assertions` (each with `name`, `domain` — the
 category label, such as `Data Quality` or `LLM Evaluation` — and

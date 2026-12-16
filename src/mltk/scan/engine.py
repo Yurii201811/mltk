@@ -904,29 +904,64 @@ class ScanEngine:
     # -----------------------------------------------------------
 
     def _resolve_scanners(self) -> list[Scanner]:
-        """Instantiate and filter scanner classes.
+        """Instantiate scanners and apply name filters.
 
-        Applies ``enabled_scanners`` and ``disabled_scanners``
-        filters from the config.
+        ``enabled_scanners`` and ``disabled_scanners`` select by
+        each scanner's ``name``. An empty enabled list selects
+        nothing, which is how a caller runs zero scanners on
+        purpose. A name that no scanner declares used to match
+        nothing, and the report then looked like a clean scan.
+
+        Raises:
+            ValueError: A requested name is not a scanner this
+                engine can run. The message lists the names it can.
         """
         cfg = self._config
-        instances: list[Scanner] = []
+        instances: list[Scanner] = [
+            cls() for cls in self._scanner_classes
+        ]
+        known = {scanner.name for scanner in instances}
+        self._reject_unknown_scanner_names(
+            cfg.enabled_scanners, known,
+        )
+        self._reject_unknown_scanner_names(
+            cfg.disabled_scanners, known,
+        )
 
-        for cls in self._scanner_classes:
-            scanner = cls()
+        selected: list[Scanner] = []
+        for scanner in instances:
             name = scanner.name
-
             if cfg.enabled_scanners is not None:
                 if name not in cfg.enabled_scanners:
                     continue
-
             if cfg.disabled_scanners is not None:
                 if name in cfg.disabled_scanners:
                     continue
+            selected.append(scanner)
+        return selected
 
-            instances.append(scanner)
+    @staticmethod
+    def _reject_unknown_scanner_names(
+        requested: list[str] | None,
+        known: set[str],
+    ) -> None:
+        """Raise when a filter names a scanner that does not exist.
 
-        return instances
+        ``None`` and an empty list are not errors.
+        """
+        if not requested:
+            return
+        unknown = sorted({
+            name for name in requested if name not in known
+        })
+        if not unknown:
+            return
+        listed = ", ".join(repr(name) for name in unknown)
+        supported = ", ".join(sorted(known))
+        raise ValueError(
+            f"Unknown scanner(s): {listed}. "
+            f"Supported: {supported}."
+        )
 
     def _run_scanner(
         self,

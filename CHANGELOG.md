@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Unknown scanner names, YAML params, and MCP filters are refused.** `ScanConfig.enabled_scanners` and `disabled_scanners` used to ignore a name no scanner declares, so a typo ran nothing and `ScanReport.exit_code` was 0. `ScanEngine` now raises `ValueError` and lists the scanner names it can run. An empty `enabled_scanners` list still runs no scanners on purpose. Built-in YAML assertions raise `ValueError` when `params` contains a key that assertion does not read, so `treshold` no longer falls through to the default `threshold`, and that error is not stored as a test result. Plugin assertions are unchanged. `mltk_scan(scanners=...)` refuses an unknown name on both the file listing and the JSON report, and a JSON report returns only the requested scanners' findings. `mltk_list(domain=...)` filters by the documented domain instead of appending the domain to the keyword search, and an unknown domain is an error that lists `compliance`, `data`, `inference`, `llm`, `model`, `monitor`, and `training`.
+
 ## [0.19.0] — 2026-12-01
 ### Added
 - **`on_error` on the numeric judge-callback assertions.** `assert_faithfulness`, `assert_context_relevancy` and `assert_answer_relevancy` (`method="llm"`), `assert_no_hallucination` (`method="llm"`), `assert_paraphrase_invariance` (`equivalence_method="judge"`), `assert_span_quality` and `assert_trace_quality` take a keyword-only `on_error` (`"fail_if_all"`, `"strict"` or `"zero"`), and report `errored_count`, `n_valid`, `on_error` and `errors` in their details. `assert_paraphrase_invariance` also takes `min_valid_fraction`, the minimum fraction of pairs with a valid judge score, in `(0, 1]`, enforced under every policy.
